@@ -1,8 +1,8 @@
 import moment from 'moment-timezone';
 import type { Notifier } from '../shared/discord.js';
 import { toIsoString } from '../shared/time.js';
-import type { ChartSnapshot, StudySnapshot } from './chart-reader.js';
-import type { MonitorConfig } from './config.js';
+import { readCurrentChart, type ChartDeps, type ChartReading } from './chart-recovery.js';
+import type { StudySnapshot } from './chart-reader.js';
 import type { PendingLog } from './fallback.js';
 import {
   formatProblemNotice,
@@ -19,18 +19,12 @@ interface Logger {
   error(obj: object, msg?: string): void;
 }
 
-export interface MonitorDeps {
-  config: Pick<
-    MonitorConfig,
-    'MONITOR_SYMBOL' | 'MONITOR_TIMEFRAME' | 'MONITOR_STUDY' | 'DISPLAY_TIMEZONE'
-  >;
-  readChart: () => Promise<ChartSnapshot>;
+export interface MonitorDeps extends ChartDeps {
   notifier: Notifier;
   store: MonitorStore;
   /** Where an announced signal waits when the database refuses it. */
   fallback: PendingLog;
   log: Logger;
-  now?: () => Date;
 }
 
 export type CheckResult =
@@ -42,21 +36,6 @@ export type CheckResult =
 const FAILURES_BEFORE_NOTICE = 2;
 
 const errorMessage = (err: unknown) => (err instanceof Error ? err.message : 'unknown error');
-
-/** The chart must show the expected symbol and timeframe with the indicator on it. */
-function requireStudy(snapshot: ChartSnapshot, config: MonitorDeps['config']): StudySnapshot {
-  if (snapshot.error) throw new Error(`the chart page reported an error: ${snapshot.error}`);
-  if (!snapshot.symbol?.toUpperCase().includes(config.MONITOR_SYMBOL)) {
-    throw new Error(`the chart shows ${snapshot.symbol ?? 'no symbol'}, expected ${config.MONITOR_SYMBOL}`);
-  }
-  if (snapshot.resolution !== config.MONITOR_TIMEFRAME) {
-    throw new Error(`the chart timeframe is ${snapshot.resolution ?? 'unknown'}, expected ${config.MONITOR_TIMEFRAME}`);
-  }
-  if (!snapshot.study) {
-    throw new Error(`the indicator "${config.MONITOR_STUDY}" is not on the chart`);
-  }
-  return snapshot.study;
-}
 
 const noticeContext = (config: MonitorDeps['config']): NoticeContext => ({
   symbol: config.MONITOR_SYMBOL,
@@ -159,33 +138,17 @@ async function announce(
   return null;
 }
 
-/**
- * One check: read the chart, announce signals not seen before, remember them.
- * The first successful read only records what is already on the chart, so old signals are never
- * announced as new. A signal is remembered right after its Discord message was delivered, so a
- * failed send is retried at the next check.
- *
- * If the message went out but the database refused the record, the signal is written to the
- * fallback file instead. Every check reads that file as well as the database: its keys count as
- * seen (so nothing is announced twice) and its entries are copied into the database, before new
- * signals are announced, as soon as the database accepts them.
- */
-export async function checkOnce(deps: MonitorDeps): Promise<CheckResult> {
-  const { config, store } = deps;
-  const detectedAt = (deps.now ?? (() => moment().toDate()))();
-  const context = noticeContext(config);
-  const health = await store.loadHealth();
-
-  let study: StudySnapshot;
-  try {
-    study = requireStudy(await deps.readChart(), config);
-  } catch (err) {
-    return recordReadFailure(deps, health, context, errorMessage(err));
-  }
-  await settleHealth(deps, health, context);
-
+/** Deals with what is on the chart: the first read is only recorded, later ones announce what is new. */
+async function processSignals(
+  deps: MonitorDeps,
+  study: StudySnapshot,
+  baselined: boolean,
+  detectedAt: Date,
+  context: NoticeContext,
+): Promise<CheckResult> {
+  const { store } = deps;
   const signals = extractSignals(study);
-  if (!health.baselined) {
+  if (!baselined) {
     await store.recordBaseline(signals);
     return { status: 'baseline', signals: signals.length };
   }
@@ -200,4 +163,40 @@ export async function checkOnce(deps: MonitorDeps): Promise<CheckResult> {
     if (failure !== null) return { status: 'failed', reason: failure };
   }
   return { status: 'ok', newSignals: fresh.length, sent: fresh.length };
+}
+
+/**
+ * One check: read the chart, announce signals not seen before, remember them.
+ * The first successful read only records what is already on the chart, so old signals are never
+ * announced as new. A signal is remembered right after its Discord message was delivered, so a
+ * failed send is retried at the next check.
+ *
+ * If the message went out but the database refused the record, the signal is written to the
+ * fallback file instead. Every check reads that file as well as the database: its keys count as
+ * seen (so nothing is announced twice) and its entries are copied into the database, before new
+ * signals are announced, as soon as the database accepts them.
+ *
+ * A chart whose candles stopped is reloaded first (see readCurrentChart). If it stays behind, what
+ * it shows is still processed, and the check then counts as a failed read.
+ */
+export async function checkOnce(deps: MonitorDeps): Promise<CheckResult> {
+  const { config, store } = deps;
+  const detectedAt = (deps.now ?? (() => moment().toDate()))();
+  const context = noticeContext(config);
+  const health = await store.loadHealth();
+
+  let chart: ChartReading;
+  try {
+    chart = await readCurrentChart(deps);
+  } catch (err) {
+    return recordReadFailure(deps, health, context, errorMessage(err));
+  }
+  // A chart that is still behind has not recovered, so the failure count must not be reset.
+  if (chart.frozen === null) await settleHealth(deps, health, context);
+
+  const result = await processSignals(deps, chart.study, health.baselined, detectedAt, context);
+  if (chart.frozen === null) return result;
+
+  const failure = await recordReadFailure(deps, health, context, chart.frozen);
+  return result.status === 'failed' ? result : failure;
 }

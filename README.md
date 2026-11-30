@@ -194,6 +194,16 @@ How it behaves:
   soon as the database accepts them. Entries keep the time the message was sent as `created_at`.
 - If the chart cannot be read twice in a row (TradingView closed, other symbol or timeframe, indicator
   removed) it posts one notice to Discord, and one more when it recovers.
+- A frozen chart still answers every read (seen behind a full-screen TradingView promo), so each
+  check also looks at the newest candle. If the expected one is missing, the monitor **reloads the
+  chart once**, then waits up to about a minute until the candle is there and two reads show the
+  same number of labels. If the chart is still behind, whatever it shows is processed and the check
+  counts as a failed read (so the notice above goes out after two). Candles are not expected on
+  weekends or in gold's daily break (17:00 to 18:00 New York: 05:00 WIB in US winter, 04:00 in
+  summer). **Holidays and early closes are not known**: they can cause reloads and one notice that
+  mentions a closed market. A reload can interrupt what you are doing on the chart;
+  `MONITOR_AUTO_RELOAD=off` keeps the detection and notice without it. It never reloads while
+  TradingView reports being offline.
 - It reads TradingView's internal chart model, so a TradingView update can break it; the tests cover
   the logic but not that part, so check it after updating TradingView.
 - It only works while TradingView Desktop and the Mac are on. It is a convenience, not a guarantee;

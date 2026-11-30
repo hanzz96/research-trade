@@ -6,7 +6,7 @@ import { migrate } from '../migrations.js';
 import { PgDb, type Db } from '../shared/db.js';
 import { DiscordNotifier } from '../shared/discord.js';
 import { evaluateInChart } from './cdp.js';
-import { readChart } from './chart-reader.js';
+import { readChart, reloadChart, type Evaluate } from './chart-reader.js';
 import { loadMonitorConfig, type MonitorConfig } from './config.js';
 import { FilePendingLog } from './fallback.js';
 import { GOLD_WEEK, isTradingCandle, nextOpening } from './market.js';
@@ -15,17 +15,17 @@ import { closedCandleOpen, cronPattern } from './schedule.js';
 import { PgMonitorStore } from './store.js';
 
 function buildDeps(config: MonitorConfig, db: Db, log: Logger): MonitorDeps {
+  const evaluate: Evaluate = (expression) =>
+    evaluateInChart({ host: config.CDP_HOST, port: config.CDP_PORT }, expression);
+
   return {
     config,
     log,
     notifier: new DiscordNotifier(config.DISCORD_WEBHOOK_URL),
     store: new PgMonitorStore(db, config.MONITOR_SYMBOL, config.MONITOR_TIMEFRAME),
     fallback: new FilePendingLog(config.MONITOR_FALLBACK_FILE),
-    readChart: () =>
-      readChart(
-        (expression) => evaluateInChart({ host: config.CDP_HOST, port: config.CDP_PORT }, expression),
-        config.MONITOR_STUDY,
-      ),
+    readChart: () => readChart(evaluate, config.MONITOR_STUDY),
+    reloadChart: config.MONITOR_AUTO_RELOAD === 'on' ? () => reloadChart(evaluate) : undefined,
   };
 }
 
