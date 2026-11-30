@@ -29,6 +29,9 @@ const envSchema = z.object({
   // 'gold' checks only while XAU/USD trades (Monday 05:00 to Saturday 05:00 WIB, see market.ts);
   // 'always' checks every candle, for example to test on a weekend.
   MONITOR_MARKET_HOURS: z.enum(['gold', 'always']).default('gold'),
+  // 'on' reloads TradingView when its candles stop updating (for example behind a promo popup);
+  // 'off' only reports it.
+  MONITOR_AUTO_RELOAD: z.enum(['on', 'off']).default('on'),
   // Seconds to wait after a candle closes before reading the chart.
   MONITOR_DELAY_SECONDS: z.coerce.number().int().min(5).max(600).default(60),
   DISPLAY_TIMEZONE: timezone,

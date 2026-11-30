@@ -53,12 +53,17 @@ export const SELL_C = drawSignal({
   stopText: 'SL 3962  -$41.1 (over budget)  > HIT',
 });
 
+/** A candle's open time the way the chart reports it: Unix seconds. */
+export const candleTime = (time: string) => new Date(time).getTime() / 1000;
+
 export const snapshotOf = (
   study: StudySnapshot | null,
   overrides: Partial<ChartSnapshot> = {},
 ): ChartSnapshot => ({
   symbol: 'OANDA:XAUUSD',
   resolution: '30',
+  // The candle forming at the clock the checkOnce tests use (2026-11-04T09:01:00Z).
+  lastCandleTime: candleTime('2026-11-04T09:00:00Z'),
   study,
   ...overrides,
 });

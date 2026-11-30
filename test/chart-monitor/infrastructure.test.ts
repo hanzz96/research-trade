@@ -1,5 +1,11 @@
+import { runInNewContext } from 'node:vm';
 import { describe, expect, it } from 'vitest';
-import { buildReadExpression, readChart } from '../../src/chart-monitor/chart-reader.js';
+import {
+  RELOAD_EXPRESSION,
+  buildReadExpression,
+  readChart,
+  reloadChart,
+} from '../../src/chart-monitor/chart-reader.js';
 import { loadMonitorConfig } from '../../src/chart-monitor/config.js';
 import { BUY_A } from './support.js';
 
@@ -16,6 +22,7 @@ describe('loadMonitorConfig', () => {
       MONITOR_TIMEFRAME: '15',
       MONITOR_STUDY: 'XAUUSD Entry Reminder',
       MONITOR_MARKET_HOURS: 'gold',
+      MONITOR_AUTO_RELOAD: 'on',
       MONITOR_FALLBACK_FILE: '.monitor-pending.jsonl',
       MONITOR_DELAY_SECONDS: 60,
       DISPLAY_TIMEZONE: 'Asia/Jakarta',
@@ -42,6 +49,11 @@ describe('loadMonitorConfig', () => {
     expect(() => loadMonitorConfig({ ...base, MONITOR_MARKET_HOURS: 'forex' })).toThrow('MONITOR_MARKET_HOURS');
   });
 
+  it('lets auto reload be turned off, and accepts nothing else', () => {
+    expect(loadMonitorConfig({ ...base, MONITOR_AUTO_RELOAD: 'off' }).MONITOR_AUTO_RELOAD).toBe('off');
+    expect(() => loadMonitorConfig({ ...base, MONITOR_AUTO_RELOAD: 'yes' })).toThrow('MONITOR_AUTO_RELOAD');
+  });
+
   it('needs the delay to be shorter than the candle', () => {
     expect(loadMonitorConfig({ ...base, MONITOR_TIMEFRAME: '1', MONITOR_DELAY_SECONDS: '5' }).MONITOR_DELAY_SECONDS).toBe(5);
     expect(() => loadMonitorConfig({ ...base, MONITOR_TIMEFRAME: '1' })).toThrow('MONITOR_DELAY_SECONDS');
@@ -66,13 +78,79 @@ describe('chart reader', () => {
     expect(expression.endsWith(`(${JSON.stringify('Evil") ; alert(1); ("')})`)).toBe(true);
   });
 
+  /** A stand-in for the TradingView page with one indicator-less chart. */
+  const chartPage = (lastBar: () => unknown) => ({
+    window: {
+      TradingViewApi: {
+        _activeChartWidgetWV: {
+          value: () => ({
+            symbol: () => 'FOREXCOM:XAUUSD',
+            resolution: () => '15',
+            _chartWidget: {
+              model: () => ({
+                model: () => ({ dataSources: () => [], mainSeries: () => ({ bars: () => ({ last: lastBar }) }) }),
+              }),
+            },
+          }),
+        },
+      },
+    },
+  });
+
+  it('reads the open time of the newest candle', () => {
+    const page = chartPage(() => ({ value: [1_795_993_200, 1, 2, 0.5, 1.5] }));
+    expect(runInNewContext(buildReadExpression('x'), page)).toMatchObject({ lastCandleTime: 1_795_993_200 });
+  });
+
+  it('reports no candle time, without failing the rest of the read, when the bars cannot be read', () => {
+    const page = chartPage(() => {
+      throw new Error('internals changed');
+    });
+    const result = runInNewContext(buildReadExpression('x'), page);
+    expect(result).toMatchObject({ symbol: 'FOREXCOM:XAUUSD', lastCandleTime: null });
+    expect(result.error).toBeUndefined();
+  });
+
   it('returns what the page answered when it has the expected shape', async () => {
-    const page = { symbol: 'OANDA:XAUUSD', resolution: '30', study: BUY_A };
+    const page = { symbol: 'OANDA:XAUUSD', resolution: '30', lastCandleTime: 1_795_993_200, study: BUY_A };
     expect(await readChart(async () => page, 'XAUUSD Entry Reminder')).toEqual(page);
   });
 
   it('rejects an answer in a shape it does not know', async () => {
     await expect(readChart(async () => ({ hello: 'world' }), 'x')).rejects.toThrow('unexpected reply');
     await expect(readChart(async () => null, 'x')).rejects.toThrow('unexpected reply');
+  });
+});
+
+describe('chart reload', () => {
+  function runReload(onLine: boolean) {
+    const scheduled: (() => void)[] = [];
+    let reloaded = 0;
+    const result = runInNewContext(RELOAD_EXPRESSION, {
+      navigator: { onLine },
+      location: { reload: () => void (reloaded += 1) },
+      setTimeout: (task: () => void) => void scheduled.push(task),
+    });
+    return { result, scheduled, reloaded: () => reloaded };
+  }
+
+  it('schedules the reload, so the reply gets back before the page goes away', () => {
+    const run = runReload(true);
+    expect(run.result).toBe('reloading');
+    expect(run.reloaded()).toBe(0);
+    run.scheduled.forEach((task) => task());
+    expect(run.reloaded()).toBe(1);
+  });
+
+  it('does not reload while offline, which would replace the chart with an error page', () => {
+    const run = runReload(false);
+    expect(run.result).toBe('offline');
+    expect(run.scheduled).toEqual([]);
+  });
+
+  it('succeeds only when the page says it is reloading', async () => {
+    await expect(reloadChart(async () => 'reloading')).resolves.toBeUndefined();
+    await expect(reloadChart(async () => 'offline')).rejects.toThrow('TradingView is offline');
+    await expect(reloadChart(async () => undefined)).rejects.toThrow('unexpected reply');
   });
 });

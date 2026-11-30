@@ -14,15 +14,20 @@ export function cronPattern(periodMinutes: number, delaySeconds: number): string
   return `${second} ${minutes.sort((a, b) => a - b).join(',')} * * * *`;
 }
 
+/** Open time of the candle that contains this moment (periods that divide the hour, in UTC). */
+export function candleOpenAt(time: moment.MomentInput, periodMinutes: number): moment.Moment {
+  const at = moment.utc(time);
+  return at
+    .clone()
+    .startOf('hour')
+    .add(Math.floor(at.minutes() / periodMinutes) * periodMinutes, 'minutes');
+}
+
 /**
  * Open time of the candle that closed just before a check fired at `firedAt`. The delay is taken
  * off first, so a run that starts a few milliseconds late still lands on the right candle.
  */
 export function closedCandleOpen(firedAt: moment.MomentInput, periodMinutes: number, delaySeconds: number): Date {
   const shifted = moment.utc(firedAt).subtract(delaySeconds, 'seconds');
-  const closedAt = shifted
-    .clone()
-    .startOf('hour')
-    .add(Math.floor(shifted.minutes() / periodMinutes) * periodMinutes, 'minutes');
-  return closedAt.subtract(periodMinutes, 'minutes').toDate();
+  return candleOpenAt(shifted, periodMinutes).subtract(periodMinutes, 'minutes').toDate();
 }
