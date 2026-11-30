@@ -10,7 +10,7 @@ import {
   formatSignalNotice,
   type NoticeContext,
 } from './format.js';
-import { extractSignals, type ChartSignal } from './signals.js';
+import { extractSignals, isSameSignal, type ChartSignal } from './signals.js';
 import type { MonitorHealth, MonitorStore } from './store.js';
 
 interface Logger {
@@ -82,27 +82,27 @@ async function settleHealth(deps: MonitorDeps, health: MonitorHealth, context: N
 }
 
 /**
- * Copies the signals waiting in the fallback file into the database. Returns their keys: they
- * count as seen whether or not the copy worked, so nothing is announced twice.
+ * Copies the signals waiting in the fallback file into the database. Returns them: they count as
+ * seen whether or not the copy worked, so nothing is announced twice.
  */
-async function flushPending(deps: MonitorDeps): Promise<Set<string>> {
+async function flushPending(deps: MonitorDeps): Promise<ChartSignal[]> {
   const { store, fallback, log } = deps;
   const { entries, skipped } = await fallback.read();
   if (skipped > 0) log.warn({ skipped }, 'ignored damaged lines in the fallback file');
 
-  const keys = new Set(entries.map((entry) => entry.signal.key));
-  if (entries.length === 0) return keys;
+  const signals = entries.map((entry) => entry.signal);
+  if (entries.length === 0) return signals;
 
   try {
     await store.recordAnnounced(
       entries.map((entry) => ({ signal: entry.signal, announcedAt: moment(entry.announcedAt).toDate() })),
     );
-    await fallback.remove(keys);
+    await fallback.remove(new Set(signals.map((signal) => signal.key)));
     log.info({ count: entries.length }, 'copied pending signals from the fallback file into the database');
   } catch (err) {
     log.warn({ err: errorMessage(err) }, 'could not copy pending signals into the database yet');
   }
-  return keys;
+  return signals;
 }
 
 /**
@@ -154,9 +154,9 @@ async function processSignals(
   }
 
   // Signals waiting in the fallback file were already announced, so they are not new either.
-  const pendingKeys = await flushPending(deps);
-  const seen = await store.seenKeys();
-  const fresh = signals.filter((signal) => !seen.has(signal.key) && !pendingKeys.has(signal.key));
+  const pending = await flushPending(deps);
+  const seen = [...(await store.seenSignals()), ...pending];
+  const fresh = signals.filter((signal) => !seen.some((known) => isSameSignal(signal, known)));
 
   for (const signal of fresh) {
     const failure = await announce(deps, signal, detectedAt, context);

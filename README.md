@@ -182,6 +182,10 @@ from `.env` (the PostgreSQL database must be up; its tables are created on start
 How it behaves:
 
 - The first successful read only records the signals already on the chart; nothing old is announced.
+- A signal counts as already seen when the direction is the same and the entry, SL and TP are each
+  within 0.05 USD of a remembered one (only SL and TP when an entry is missing). An exact match is not
+  enough: the chart can recalculate an old signal by a fraction of a cent, which once changed its
+  rounded TP and sent it again. A larger recalculation would still be announced as a new signal.
 - A signal is remembered only after its Discord message was delivered, so a failed send is retried
   at the next check. Memory lives in PostgreSQL: `chart_signals` (every signal seen, with entry, SL,
   TP, whether it was only part of the first read or announced, and when) and `chart_monitor_state`

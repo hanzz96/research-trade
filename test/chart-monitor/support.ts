@@ -1,5 +1,5 @@
 import type { ChartSnapshot, StudySnapshot } from '../../src/chart-monitor/chart-reader.js';
-import type { ChartSignal } from '../../src/chart-monitor/signals.js';
+import type { ChartSignal, SignalLevels } from '../../src/chart-monitor/signals.js';
 import type { PendingEntry, PendingLog } from '../../src/chart-monitor/fallback.js';
 import type { AnnouncedSignal, MonitorHealth, MonitorStore } from '../../src/chart-monitor/store.js';
 import type { Notifier } from '../../src/shared/discord.js';
@@ -86,6 +86,7 @@ export class MemoryStore implements MonitorStore {
   health: MonitorHealth = { baselined: false, failures: 0, alerted: false };
   readonly signals = new Map<string, 'baseline' | 'announced'>();
   readonly announcedAt = new Map<string, Date>();
+  private readonly levels = new Map<string, SignalLevels>();
   /** Makes recordAnnounced fail the way a database that is down would. */
   failRecord = false;
 
@@ -97,21 +98,28 @@ export class MemoryStore implements MonitorStore {
     this.health = { ...this.health, failures, alerted };
   }
 
-  async seenKeys(): Promise<Set<string>> {
-    return new Set(this.signals.keys());
+  async seenSignals(): Promise<SignalLevels[]> {
+    return [...this.signals.keys()].map((key) => this.levels.get(key)!);
   }
 
   async recordBaseline(signals: readonly ChartSignal[]): Promise<void> {
-    for (const signal of signals) if (!this.signals.has(signal.key)) this.signals.set(signal.key, 'baseline');
+    for (const signal of signals) this.remember(signal, 'baseline');
     this.health = { ...this.health, baselined: true };
+  }
+
+  /** Keeps the first record of a key; false when the key was already there. */
+  private remember(signal: ChartSignal, source: 'baseline' | 'announced'): boolean {
+    if (this.signals.has(signal.key)) return false;
+    const { direction, entry, stop, target } = signal;
+    this.signals.set(signal.key, source);
+    this.levels.set(signal.key, { direction, entry, stop, target });
+    return true;
   }
 
   async recordAnnounced(entries: readonly AnnouncedSignal[]): Promise<void> {
     if (this.failRecord) throw new Error('connection refused');
     for (const { signal, announcedAt } of entries) {
-      if (this.signals.has(signal.key)) continue;
-      this.signals.set(signal.key, 'announced');
-      this.announcedAt.set(signal.key, announcedAt);
+      if (this.remember(signal, 'announced')) this.announcedAt.set(signal.key, announcedAt);
     }
   }
 }

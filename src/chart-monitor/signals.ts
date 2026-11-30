@@ -11,10 +11,28 @@ export interface ChartSignal {
   /** Which level price had already touched when the signal was read, if any. */
   hit: 'SL' | 'TP' | null;
   /**
-   * Identity of a signal across reads. The chart's own x positions are not stable between reads,
-   * but the stop and target prices of one signal are fixed by the candle it fired on.
+   * Names this reading of a signal (the unique key of its stored row). It cannot tell whether two
+   * readings are the same signal, because the levels can move slightly: use isSameSignal for that.
    */
   key: string;
+}
+
+/** The facts that identify a signal. The chart's own x positions are not stable between reads. */
+export type SignalLevels = Pick<ChartSignal, 'direction' | 'entry' | 'stop' | 'target'>;
+
+/**
+ * Most the levels of two readings of one signal may differ by, in USD. With the same entry, the chart
+ * has recalculated an old signal's stop or target by up to 0.015, enough to change its second decimal.
+ */
+const SAME_SIGNAL_TOLERANCE_USD = 0.05;
+
+const isClose = (a: number, b: number) => Math.abs(a - b) <= SAME_SIGNAL_TOLERANCE_USD;
+
+/** Whether two readings are the same signal. The entry only counts when both readings have it. */
+export function isSameSignal(a: SignalLevels, b: SignalLevels): boolean {
+  if (a.direction !== b.direction) return false;
+  if (a.entry !== null && b.entry !== null && !isClose(a.entry, b.entry)) return false;
+  return isClose(a.stop, b.stop) && isClose(a.target, b.target);
 }
 
 type Label = StudySnapshot['labels'][number];
