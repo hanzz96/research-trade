@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { ChartSnapshot } from '../../src/chart-monitor/chart-reader.js';
 import { checkOnce, type MonitorDeps } from '../../src/chart-monitor/monitor.js';
+import { extractSignals } from '../../src/chart-monitor/signals.js';
 import {
   BUY_A,
   BUY_B,
@@ -62,12 +63,11 @@ describe('checkOnce when the chart is frozen', () => {
       ...overrides,
     });
 
-  beforeEach(() => {
+  beforeEach(async () => {
     notifier = new FakeNotifier();
     store = new MemoryStore();
-    store.health = { baselined: true, failures: 0, alerted: false };
-    store.signals.set('SELL|3961.68|3858.98', 'announced');
-    store.signals.set('BUY|3911.83|4013.65', 'announced');
+    // SELL_C and BUY_A are already known, so only BUY_B is new.
+    await store.recordBaseline(extractSignals(combine(SELL_C, BUY_A)));
     fallback = new FakePendingLog();
     chart = live();
     afterReload = [live()];

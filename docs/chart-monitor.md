@@ -194,13 +194,24 @@ flowchart LR
   A["label SL dan label TP<br/>di posisi x yang sama"] --> C["satu sinyal"]
   B["garis titik-titik<br/>di posisi x itu"] -- "jadi harga entry" --> C
   C --> D["arah: harga TP di atas harga SL = BUY<br/>selain itu SELL"]
-  C --> E["key: arah, harga SL, harga TP"]
+  C --> E["dibandingkan dengan sinyal<br/>yang sudah diingat"]
+  E --> F{"arah sama, dan entry, SL, TP<br/>masing-masing beda<br/>maksimal 0.05 USD?"}
+  F -- ya --> G["sudah pernah: lewati"]
+  F -- tidak --> H["sinyal baru: kirim"]
 ```
 
-Contoh key: `BUY|3624.30|3699.21`. **Key** inilah yang dipakai untuk tahu apakah sebuah sinyal sudah
-pernah dikirim. Posisi `x` tidak dipakai sebagai identitas karena tidak stabil antar pembacaan.
+Kenapa tidak dicocokkan persis? TradingView bisa menghitung ulang sinyal lama dengan selisih
+sepersekian sen. Pernah terjadi TP `3671.0553` terbaca ulang sebagai `3671.0538`. Setelah dibulatkan
+jadi `3671.06` dan `3671.05`, sehingga sinyal lama terkirim lagi. Karena itu dipakai toleransi. Kalau
+salah satu entry tidak terbaca, yang dibandingkan SL dan TP saja. Pergeseran yang lebih dari 0.05 USD
+tetap dianggap sinyal baru.
 
-Lihat [signals.ts: extractSignals](../src/chart-monitor/signals.ts#L74).
+Setiap sinyal juga punya **key**, contohnya `BUY|3624.30|3699.21`. Key cuma menamai baris di database
+dan file cadangan, **bukan** penentu apakah sinyalnya sudah pernah dikirim. Posisi `x` tidak dipakai
+sebagai identitas karena tidak stabil antar pembacaan.
+
+Lihat [signals.ts: extractSignals](../src/chart-monitor/signals.ts#L92) dan
+[signals.ts: isSameSignal](../src/chart-monitor/signals.ts#L32).
 
 ## 8. Urutan membaca code
 
@@ -211,7 +222,7 @@ Ikuti urutan ini. Baca satu fungsi, lalu cocokkan dengan diagramnya.
 | 1 | [monitor.ts: checkOnce](../src/chart-monitor/monitor.ts#L182) | Satu pengecekan ngapain saja? | 4 |
 | 2 | [monitor.ts: processSignals](../src/chart-monitor/monitor.ts#L142) | Mana yang dianggap sinyal baru? | 4 |
 | 3 | [monitor.ts: announce](../src/chart-monitor/monitor.ts#L113) | Bagaimana kirim dan catat? | 6 |
-| 4 | [signals.ts: extractSignals](../src/chart-monitor/signals.ts#L74) | Dari mana sinyal berasal? | 7 |
+| 4 | [signals.ts: extractSignals](../src/chart-monitor/signals.ts#L92) | Dari mana sinyal berasal? | 7 |
 | 5 | [chart-recovery.ts: readCurrentChart](../src/chart-monitor/chart-recovery.ts#L98) | Kapan reload? | 5 |
 | 6 | [freshness.ts: findStaleness](../src/chart-monitor/freshness.ts#L23) | Kapan dianggap macet? | 5 |
 | 7 | [main.ts: main](../src/chart-monitor/main.ts#L125) | Bagaimana semuanya dinyalakan? | 3 |

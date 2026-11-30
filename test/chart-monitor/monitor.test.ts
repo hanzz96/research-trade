@@ -76,6 +76,43 @@ describe('checkOnce', () => {
       expect(notifier.sent.map((message) => message.includes('SELL') ? 'SELL' : 'BUY')).toEqual(['SELL', 'BUY']);
     });
 
+    // Real readings of one signal: the chart recalculated its levels by 0.0015 USD, which moved the
+    // target from 3671.06 to 3671.05 when rounded, and the monitor sent the old signal again.
+    const FIRST_READING = drawSignal({
+      x: 66,
+      entry: 3609.455,
+      stop: 3568.388143547197,
+      target: 3671.0552846792043,
+    });
+    const LATER_READING = drawSignal({
+      x: 66,
+      entry: 3609.455,
+      stop: 3568.389157594733,
+      target: 3671.0537636079,
+    });
+
+    it('does not announce a signal again when its levels move by a fraction of a cent', async () => {
+      chart = snapshotOf(FIRST_READING);
+      await check();
+      chart = snapshotOf(LATER_READING);
+
+      expect(await check()).toEqual({ status: 'ok', newSignals: 0, sent: 0 });
+      expect(notifier.sent).toEqual([]);
+    });
+
+    it('recognises a moved signal that is only in the fallback file', async () => {
+      chart = snapshotOf(combine(SELL_C));
+      await check();
+      store.failRecord = true;
+      chart = snapshotOf(combine(SELL_C, FIRST_READING));
+      await check();
+      chart = snapshotOf(combine(SELL_C, LATER_READING));
+
+      expect(await check()).toEqual({ status: 'ok', newSignals: 0, sent: 0 });
+      expect(notifier.sent).toHaveLength(1);
+      expect(fallback.entries).toHaveLength(1);
+    });
+
     it('does not remember a signal whose Discord message failed, and retries it next time', async () => {
       await check();
       chart = snapshotOf(combine(SELL_C, BUY_A, BUY_B));

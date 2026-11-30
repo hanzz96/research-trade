@@ -34,7 +34,7 @@ describe('PgMonitorStore', () => {
 
   it('starts not baselined, with no failures and nothing seen', async () => {
     expect(await store.loadHealth()).toEqual({ baselined: false, failures: 0, alerted: false });
-    expect(await store.seenKeys()).toEqual(new Set());
+    expect(await store.seenSignals()).toEqual([]);
   });
 
   it('records the baseline without announcing and marks the monitor baselined', async () => {
@@ -45,7 +45,14 @@ describe('PgMonitorStore', () => {
       { signal_key: 'SELL|3961.68|3858.98', source: 'baseline' },
       { signal_key: 'BUY|3911.83|4013.65', source: 'baseline' },
     ]);
-    expect(await store.seenKeys()).toEqual(new Set(['SELL|3961.68|3858.98', 'BUY|3911.83|4013.65']));
+    // The levels come back as stored, not rounded: matching signals needs the real values.
+    const levels = [
+      { direction: 'SELL', entry: 3920.6, stop: 3961.68199547, target: 3858.9770068 },
+      { direction: 'BUY', entry: 3952.56, stop: 3911.83267296, target: 4013.65099057 },
+    ];
+    const seen = await store.seenSignals();
+    expect(seen).toHaveLength(2);
+    expect(seen).toEqual(expect.arrayContaining(levels));
   });
 
   it('remembers an announced signal with its levels and keeps the first record on a repeat', async () => {
@@ -117,8 +124,8 @@ describe('PgMonitorStore', () => {
     const otherTimeframe = new PgMonitorStore(db, 'XAUUSD', '15');
     const otherSymbol = new PgMonitorStore(db, 'EURUSD', '30');
 
-    expect(await otherTimeframe.seenKeys()).toEqual(new Set());
-    expect(await otherSymbol.seenKeys()).toEqual(new Set());
+    expect(await otherTimeframe.seenSignals()).toEqual([]);
+    expect(await otherSymbol.seenSignals()).toEqual([]);
     await otherTimeframe.recordAnnounced([announced(buyA!)]);
     expect(await rows()).toHaveLength(2);
   });

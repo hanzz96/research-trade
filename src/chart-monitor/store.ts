@@ -1,5 +1,5 @@
 import type { Db } from '../shared/db.js';
-import type { ChartSignal } from './signals.js';
+import type { ChartSignal, SignalLevels } from './signals.js';
 
 /** Health of recent reads, kept so a "monitor is down" notice goes out once, not on every check. */
 export interface MonitorHealth {
@@ -20,8 +20,8 @@ export interface AnnouncedSignal {
 export interface MonitorStore {
   loadHealth(): Promise<MonitorHealth>;
   saveHealth(health: Pick<MonitorHealth, 'failures' | 'alerted'>): Promise<void>;
-  /** Keys of every signal already remembered (recorded at the first read or announced). */
-  seenKeys(): Promise<Set<string>>;
+  /** Every signal already remembered (recorded at the first read or announced). */
+  seenSignals(): Promise<SignalLevels[]>;
   /** First successful read: remembers what is on the chart without announcing it. */
   recordBaseline(signals: readonly ChartSignal[]): Promise<void>;
   /** Remembers signals whose Discord message was delivered, all or nothing. Repeats are ignored. */
@@ -60,12 +60,12 @@ export class PgMonitorStore implements MonitorStore {
     );
   }
 
-  async seenKeys(): Promise<Set<string>> {
-    const { rows } = await this.db.query<{ signal_key: string }>(
-      'SELECT signal_key FROM chart_signals WHERE symbol = $1 AND timeframe = $2',
+  async seenSignals(): Promise<SignalLevels[]> {
+    const { rows } = await this.db.query<SignalLevels>(
+      'SELECT direction, entry, stop, target FROM chart_signals WHERE symbol = $1 AND timeframe = $2',
       [this.symbol, this.timeframe],
     );
-    return new Set(rows.map((row) => row.signal_key));
+    return rows;
   }
 
   async recordBaseline(signals: readonly ChartSignal[]): Promise<void> {
